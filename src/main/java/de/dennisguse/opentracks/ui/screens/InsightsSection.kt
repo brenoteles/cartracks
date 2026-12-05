@@ -12,7 +12,6 @@ import de.dennisguse.opentracks.ui.components.InsightsCard
 import de.dennisguse.opentracks.ui.components.RecordsCard
 import de.dennisguse.opentracks.ui.components.RegularityCard
 import de.dennisguse.opentracks.ui.components.RouteVariantsCard
-import de.dennisguse.opentracks.ui.components.YearRecapBanner
 import de.dennisguse.opentracks.ui.model.FuelItem
 import de.dennisguse.opentracks.ui.model.TripItem
 import de.dennisguse.opentracks.ui.model.TripPoint
@@ -29,7 +28,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.util.Locale
 
-/** Início block: week insights, records, departure regularity, route variants and the year recap entry. */
+/** Início block: week insights, records, departure regularity, and route variants. */
 @Composable
 fun InsightsSection(
     trips: List<TripItem>,
@@ -37,8 +36,7 @@ fun InsightsSection(
     expenses: List<Expense>,
     loadPoints: (Long) -> List<TripPoint>,
     onOpenTrip: (Long) -> Unit,
-    onShowTripsOnMap: (List<Long>, String) -> Unit,
-    onOpenRecap: (year: Int) -> Unit
+    onShowTripsOnMap: (List<Long>, String) -> Unit
 ) {
     if (trips.isEmpty()) return
     val context = LocalContext.current
@@ -63,12 +61,6 @@ fun InsightsSection(
     val variants by produceState<List<RouteComparison>>(emptyList(), trips) {
         value = withContext(Dispatchers.IO) { routeComparisons(context, trips, loadPoints) }
     }
-    // the recap is an end-of-year thing: December shows this year, January the year that just ended
-    val year = remember { recapYear(java.time.LocalDate.now(zone)) }
-    val yearKm = remember(trips, year) {
-        if (year == null) 0.0 else trips.filter { Instant.ofEpochMilli(it.startTimeMs).atZone(zone).year == year }.sumOf { it.distanceKm }
-    }
-
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         if (insights.isNotEmpty()) {
             CyberSectionHeader(title = "Insights", eyebrow = "Esta semana")
@@ -89,15 +81,7 @@ fun InsightsSection(
             CyberSectionHeader(title = "Seus caminhos", eyebrow = "Rota habitual")
             variants.forEach { RouteVariantsCard(it, onShowTripsOnMap) }
         }
-        if (year != null && yearKm > 0) YearRecapBanner(year, yearKm) { onOpenRecap(year) }
     }
-}
-
-/** Year whose recap is offered on [today]: December → this year, January → last year, otherwise none. */
-fun recapYear(today: java.time.LocalDate): Int? = when (today.monthValue) {
-    12 -> today.year
-    1 -> today.year - 1
-    else -> null
 }
 
 /** Casa→Trabalho and Trabalho→Casa variants, named after the road of each one's distinctive stretch. */

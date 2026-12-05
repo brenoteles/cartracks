@@ -55,6 +55,8 @@ fun FuelScreen(
     tankCapacityLiters: Double = 50.0,
     currentGps: Pair<Double, Double>? = null,
     currentVehicleOdometer: Double = 0.0,
+    /** The car's ethanol/gasoline km/L ratio (Ajustes / pump); null hides the comparison. */
+    fuelRatio: de.dennisguse.opentracks.util.FuelChoice.Ratio? = null,
     onAddFuel: (
         station: String,
         liters: Double,
@@ -113,6 +115,10 @@ fun FuelScreen(
     val efficiencyStats = remember(fuelEntries, tankCapacityLiters) {
         FuelEfficiencyCalculator.calculateStats(fuelEntries, tankCapacityLiters)
     }
+    val fillStats = remember(fuelEntries) { FuelEfficiencyCalculator.perFill(fuelEntries) }
+    val avgKmPerFill = remember(fillStats) { FuelEfficiencyCalculator.averageKmPerFill(fillStats) }
+    // the newest fill with an odometer: "rodados desde então" uses the current odometer
+    val newestFillId = remember(fuelEntries) { fuelEntries.filter { it.odometerKm > 0 }.maxByOrNull { it.odometerKm }?.id }
 
     val stationsWithLocation = remember(filteredEntries) {
         filteredEntries.filter { it.latitude != null && it.longitude != null }
@@ -217,7 +223,8 @@ fun FuelScreen(
                 onAddFuel(station, liters, price, total, odo, notes, isFull, fuelType, lat, lon)
                 showAddDialog = false
             },
-            onDismiss = { showAddDialog = false }
+            onDismiss = { showAddDialog = false },
+            fuelRatio = fuelRatio
         )
     }
 
@@ -329,6 +336,69 @@ fun FuelScreen(
                         icon = Icons.Default.Speed,
                         tint = CyberCyan,
                         modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    MetricCard(
+                        title = "Km/abastec.",
+                        value = avgKmPerFill?.let { String.format(Locale.getDefault(), "%.0f km", it) } ?: "—",
+                        icon = Icons.Default.Route,
+                        tint = CyberPink,
+                        modifier = Modifier.weight(1f)
+                    )
+                    MetricCard(
+                        title = "Último tanque",
+                        value = efficiencyStats.lastRecordedKmL?.let { String.format(Locale.getDefault(), "%.1f km/L", it) } ?: "—",
+                        icon = Icons.Default.LocalGasStation,
+                        tint = CyberGreen,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+
+        // Ethanol or gasoline, with this car's ratio
+        if (fuelRatio != null) {
+            item {
+                val choice = de.dennisguse.opentracks.util.FuelChoice
+                val gas = choice.lastPrice(fuelEntries, de.dennisguse.opentracks.util.FuelFamily.GASOLINA)
+                val eth = choice.lastPrice(fuelEntries, de.dennisguse.opentracks.util.FuelFamily.ETANOL)
+                val pct = (fuelRatio.ratio * 100).toInt()
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(CyberPanel)
+                        .border(1.dp, CyberAcid.copy(alpha = 0.5f), RectangleShape)
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text("ETANOL OU GASOLINA?", style = EyebrowStyle, color = CyberAcid)
+                    Text(
+                        if (fuelRatio.isMeasured) "No seu carro o etanol rende $pct% da gasolina: compensa quando custar até $pct% do preço dela."
+                        else "Num Etios flex o etanol rende cerca de $pct% da gasolina: compensa quando custar até $pct% do preço dela.",
+                        color = TextPrimary, fontSize = 13.sp
+                    )
+                    gas?.let {
+                        Text(
+                            String.format(Locale.getDefault(), "Gasolina a R$ %.2f → etanol compensa até R$ %.2f", it, choice.ethanolBreakEven(it, fuelRatio)),
+                            style = monoStyle(12, FontWeight.SemiBold), color = CyberGreen
+                        )
+                    }
+                    val verdict = if (gas != null && eth != null) choice.compare(gas, eth, fuelRatio) else null
+                    verdict?.let { v ->
+                        Text(
+                            String.format(Locale.getDefault(), "Pelos últimos preços: %s sai R$ %.2f mais barato a cada 100 km", v.cheaper.label.lowercase(), v.savingPer100Km),
+                            color = TextSecondary, fontSize = 12.sp
+                        )
+                    }
+                    Text(
+                        if (fuelRatio.isMeasured) "Medido nos seus tanques cheios de cada combustível."
+                        else "Valor típico. Vira o do seu carro depois de dois tanques cheios de etanol seguidos.",
+                        color = TextTertiary, fontSize = 11.sp
                     )
                 }
             }
@@ -600,6 +670,33 @@ fun FuelScreen(
                                 color = TextTertiary,
                                 fontSize = 12.sp
                             )
+                        }
+
+                        // Distance and consumption of this fill-up
+                        val stat = fillStats[entry.id]
+                        val sinceNow = if (entry.id == newestFillId) (currentVehicleOdometer - entry.odometerKm).takeIf { it >= 1 } else null
+                        if (stat?.kmSincePrevious != null || stat?.cycleKmL != null || sinceNow != null) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                stat?.kmSincePrevious?.let {
+                                    CyberChip(String.format(Locale.getDefault(), "%.0f km rodados", it), CyberPink)
+                                }
+                                stat?.cycleKmL?.let {
+                                    CyberChip(String.format(Locale.getDefault(), "%.1f km/L", it), CyberGreen)
+                                }
+                                stat?.cycleCostPerKm?.let {
+                                    CyberChip(String.format(Locale.getDefault(), "R$ %.2f/km", it), CyberAcid)
+                                }
+                            }
+                            sinceNow?.let {
+                                Text(
+                                    text = String.format(Locale.getDefault(), "Rodados desde este abastecimento: %.0f km", it),
+                                    color = CyberCyan,
+                                    fontSize = 12.sp
+                                )
+                            }
+                            if (stat?.kmSincePrevious != null && stat.cycleKmL == null && !entry.isFullTank) {
+                                Text("Parcial: a média sai no próximo tanque cheio.", color = TextTertiary, fontSize = 11.sp)
+                            }
                         }
 
                         // Map Location Row (View on Map if set, or Add Location Later if not set!)

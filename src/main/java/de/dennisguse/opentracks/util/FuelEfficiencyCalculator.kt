@@ -99,6 +99,45 @@ object FuelEfficiencyCalculator {
         )
     }
 
+    /** What one fill-up shows in Custos: km since the fill before it and, closing a full-to-full cycle, its km/L. */
+    data class FillStat(
+        /** Odometer distance since the previous fill-up (null for the first one or without odometer). */
+        val kmSincePrevious: Double?,
+        /** km/L of the full-to-full cycle this full tank closes (partials in between included). */
+        val cycleKmL: Double?,
+        val cycleCostPerKm: Double?
+    )
+
+    fun perFill(entries: List<FuelItem>): Map<Long, FillStat> {
+        val sorted = entries.filter { it.odometerKm > 0 }.sortedWith(compareBy({ it.odometerKm }, { it.dateTime }))
+        val result = mutableMapOf<Long, FillStat>()
+        var lastFull: Int? = null
+        for (i in sorted.indices) {
+            val curr = sorted[i]
+            val sincePrev = if (i > 0) (curr.odometerKm - sorted[i - 1].odometerKm).takeIf { it > 0 } else null
+            var kmL: Double? = null
+            var costKm: Double? = null
+            if (curr.isFullTank) {
+                lastFull?.let { start ->
+                    val km = curr.odometerKm - sorted[start].odometerKm
+                    val cycle = sorted.subList(start + 1, i + 1)
+                    val liters = cycle.sumOf { it.liters }
+                    if (km > 0 && liters > 0) {
+                        kmL = km / liters
+                        costKm = cycle.sumOf { it.totalCost } / km
+                    }
+                }
+                lastFull = i
+            }
+            result[curr.id] = FillStat(sincePrev, kmL, costKm)
+        }
+        return result
+    }
+
+    /** Average km between consecutive fill-ups (null with fewer than two that have an odometer). */
+    fun averageKmPerFill(stats: Map<Long, FillStat>): Double? =
+        stats.values.mapNotNull { it.kmSincePrevious }.takeIf { it.isNotEmpty() }?.average()
+
     /**
      * Estimates km/L for an individual trip based on its average speed profile.
      */

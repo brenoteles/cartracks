@@ -352,6 +352,7 @@ fun TripDetailScreen(
                     if (!trip.commuteBadge.isNullOrEmpty()) CyberChip(text = trip.commuteBadge, color = CyberCyan)
                     if (trip.trafficLabel.isNotEmpty()) CyberChip(text = "Trânsito: ${trip.trafficLabel}", color = CyberOrange)
                     if (trip.fuelLabel.isNotEmpty()) CyberChip(text = trip.fuelLabel, color = CyberGreen)
+                    if (trip.fuelFromPump) CyberChip(text = "Ajustado à bomba", color = CyberAcid)
                 }
 
                 CyberSectionHeader(title = "Telemetria", eyebrow = "Desempenho")
@@ -365,13 +366,20 @@ fun TripDetailScreen(
                     MetricCard("Vel. máxima", "${trip.maxSpeedKmh.toInt()} km/h", Icons.Default.TrendingUp, CyberRed, Modifier.weight(1f))
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    MetricCard("Consumo · ${trip.fuelLabel}", String.format(java.util.Locale.getDefault(), "%.1f km/L", tripKmL), Icons.Default.LocalGasStation, CyberGreen, Modifier.weight(1f))
+                    MetricCard(if (trip.fuelFromPump) "Consumo · bomba" else "Consumo est. · ${trip.fuelLabel}", String.format(java.util.Locale.getDefault(), "%.1f km/L", tripKmL), Icons.Default.LocalGasStation, CyberGreen, Modifier.weight(1f))
                     MetricCard("Gasto", String.format(java.util.Locale.getDefault(), "R$ %.2f", trip.fuelCost), Icons.Default.AttachMoney, CyberOrange, Modifier.weight(1f))
                 }
 
                 if (points.size >= 2) {
                     TripTelemetryProfileChart(points = points)
                 }
+
+                val obdSummary by produceState<de.dennisguse.opentracks.obd.ObdTripSummary?>(null, trip.id) {
+                    value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        runCatching { de.dennisguse.opentracks.obd.ObdStore.get(context).summary(trip.id) }.getOrNull()
+                    }
+                }
+                obdSummary?.let { ObdTripSection(it, if (trip.fuelLiters > 0) trip.fuelCost / trip.fuelLiters else null) }
 
                 CyberSectionHeader(title = "Exportar", eyebrow = "Trajeto")
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -380,6 +388,45 @@ fun TripDetailScreen(
                 }
             }
         }
+    }
+}
+
+/** Engine data logged by the OBD adapter during the trip. */
+@Composable
+private fun ObdTripSection(s: de.dennisguse.opentracks.obd.ObdTripSummary, pricePerLiter: Double?) {
+    val loc = java.util.Locale("pt", "BR")
+    fun f(v: Double?, fmt: String) = v?.let { String.format(loc, fmt, it) } ?: "—"
+    CyberSectionHeader(title = "Motor", eyebrow = "Medido pelo OBD2")
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        MetricCard("Combustível", f(s.fuelLiters, "%.2f L"), Icons.Default.LocalGasStation, CyberGreen, Modifier.weight(1f))
+        MetricCard("Consumo", f(s.kmPerLiter, "%.1f km/L"), Icons.Default.Eco, CyberGreen, Modifier.weight(1f))
+    }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        MetricCard("Rotação média", f(s.avgRpm, "%.0f rpm"), Icons.Default.Speed, CyberAcid, Modifier.weight(1f))
+        MetricCard("Rotação máx.", f(s.maxRpm, "%.0f rpm"), Icons.Default.TrendingUp, CyberRed, Modifier.weight(1f))
+    }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        MetricCard("Temp. máx. motor", f(s.maxCoolantC, "%.0f °C"), Icons.Default.Thermostat,
+            if ((s.maxCoolantC ?: 0.0) >= 105) CyberRed else CyberCyan, Modifier.weight(1f))
+        MetricCard("Carga média", f(s.avgLoadPct, "%.0f %%"), Icons.Default.Memory, CyberOrange, Modifier.weight(1f))
+    }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        val idleMin = s.idleSec / 60
+        MetricCard("Marcha lenta", String.format(loc, "%.0f min", idleMin) + (s.idleFuelLiters?.let { String.format(loc, " · %.2f L", it) } ?: ""),
+            Icons.Default.HourglassBottom, CyberPink, Modifier.weight(1f))
+        MetricCard("Bateria", if (s.minVolts != null) String.format(loc, "%.1f–%.1f V", s.minVolts, s.maxVolts ?: s.minVolts) else "—",
+            Icons.Default.BatteryChargingFull, if ((s.minVolts ?: 13.0) < 11.8) CyberRed else CyberGreen, Modifier.weight(1f))
+    }
+    val cost = if (pricePerLiter != null && s.fuelLiters != null) pricePerLiter * s.fuelLiters else null
+    val notes = buildList {
+        cost?.let { add(String.format(loc, "Custo pelo consumo medido: R$ %.2f.", it)) }
+        val trims = listOfNotNull(s.avgStftPct, s.avgLtftPct)
+        if (trims.size == 2 && kotlin.math.abs(s.avgStftPct!! + s.avgLtftPct!!) > 15) {
+            add(String.format(loc, "Correção de mistura alta (%+.0f %%): pode haver entrada falsa de ar ou sensor sujo.", s.avgStftPct + s.avgLtftPct))
+        }
+    }
+    if (notes.isNotEmpty()) {
+        Text(notes.joinToString(" "), color = TextSecondary, fontSize = 12.sp)
     }
 }
 

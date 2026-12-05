@@ -11,7 +11,7 @@ import de.dennisguse.opentracks.data.models.Track;
 /**
  * For handling restarts of TrackRecordingService: while recording, stores the {@link de.dennisguse.opentracks.data.models.Track.Id}.
  */
-class TrackIdStorage {
+public class TrackIdStorage {
 
     private final static String SHARED_PREFERENCE_NAME = "TrackRecordingService_pref";
 

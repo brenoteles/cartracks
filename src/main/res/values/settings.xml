@@ -7,11 +7,11 @@
     <string name="default_activity_key" translatable="false">defaultActivity</string>
     <string name="default_activity_default" translatable="false">@string/activity_type_driving</string>
     <string name="recording_distance_interval_key" translatable="false">recordingDistanceInterval</string>
-    <string name="recording_distance_interval_default" translatable="false">20</string>
+    <string name="recording_distance_interval_default" translatable="false">10</string>
     <string name="max_recording_distance_key" translatable="false">maxRecordingDistance</string>
     <string name="max_recording_distance_default" translatable="false">500</string>
     <string name="min_sampling_interval_key" translatable="false">minRecordingIntervalV2</string>
-    <string name="min_sampling_interval_default" translatable="false">2</string>
+    <string name="min_sampling_interval_default" translatable="false">1</string>
     <string name="recording_gps_accuracy_key" translatable="false">recordingGpsAccuracy</string>
     <string name="recording_gps_accuracy_default" translatable="false">50</string>
     <string name="idle_duration_key" translatable="false">idleSpeedDuration</string>

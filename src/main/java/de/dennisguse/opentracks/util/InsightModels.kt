@@ -4,9 +4,9 @@ import de.dennisguse.opentracks.ui.model.TripItem
 import de.dennisguse.opentracks.ui.model.TripPoint
 
 /**
- * Data shared by the weekly summary, records, insights, regularity, route variants and the
- * year recap. Computed by [DrivingInsights] / [RouteVariants] (pure Kotlin, unit-tested) and
- * rendered by the Início cards, the widget, the weekly notification and the recap screen.
+ * Data shared by the weekly summary, records, insights, regularity and route variants.
+ * Computed by [DrivingInsights] / [RouteVariants] (pure Kotlin, unit-tested) and rendered by
+ * the Início cards, the widget and the weekly notification.
  */
 
 /** Totals of a time window [startMs, endMs). */
@@ -92,16 +92,3 @@ data class RouteVariant(
 
 data class RouteComparison(val from: String, val to: String, val variants: List<RouteVariant>)
 
-/** Everything the animated year recap shows. */
-data class YearRecap(
-    val year: Int,
-    val stats: PeriodStats,
-    val daysDriven: Int,
-    /** km per month, index 0 = January. */
-    val kmByMonth: List<Double>,
-    val busiestMonth: Int,
-    val topDestinations: List<Pair<String, Int>>,
-    val records: List<PersonalRecord>,
-    /** Filled by the app from Geocoder; empty from the pure computation. */
-    val cities: List<String> = emptyList()
-)

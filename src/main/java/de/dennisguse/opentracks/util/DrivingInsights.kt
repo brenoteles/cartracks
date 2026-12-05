@@ -16,7 +16,7 @@ import kotlin.math.roundToInt
 
 /**
  * Pure-Kotlin computations for period statistics, rolling week summaries, personal records,
- * departure regularity windows, short pt-BR insights, and the annual recap.
+ * departure regularity windows, and short pt-BR insights.
  */
 object DrivingInsights {
 
@@ -331,57 +331,6 @@ object DrivingInsights {
         val h = normalized / 60
         val m = normalized % 60
         return String.format(Locale.ROOT, "%dh%02d", h, m)
-    }
-
-    /** Builds the annual recap for [year] in [zone], including monthly mileage and top destinations. */
-    fun yearRecap(
-        trips: List<TripItem>,
-        fills: List<FuelItem>,
-        expenses: List<Expense>,
-        year: Int,
-        zone: ZoneId,
-        records: List<PersonalRecord>
-    ): YearRecap {
-        val startMs = LocalDate.of(year, 1, 1).atStartOfDay(zone).toInstant().toEpochMilli()
-        val endMs = LocalDate.of(year + 1, 1, 1).atStartOfDay(zone).toInstant().toEpochMilli()
-
-        val stats = periodStats(trips, fills, expenses, startMs, endMs)
-        val yearTrips = trips.filter { it.startTimeMs in startMs until endMs }
-
-        val daysDriven = yearTrips
-            .map { Instant.ofEpochMilli(it.startTimeMs).atZone(zone).toLocalDate() }
-            .distinct()
-            .size
-
-        val kmByMonth = MutableList(12) { 0.0 }
-        for (trip in yearTrips) {
-            val monthIdx = Instant.ofEpochMilli(trip.startTimeMs).atZone(zone).monthValue - 1
-            kmByMonth[monthIdx] = kmByMonth[monthIdx] + trip.distanceKm
-        }
-
-        val busiestMonth = kmByMonth.indices.maxByOrNull { kmByMonth[it] } ?: 0
-
-        val topDestinations = yearTrips
-            .mapNotNull { extractDestinationLabel(it.commuteBadge) }
-            .groupingBy { it }
-            .eachCount()
-            .entries
-            .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
-            .take(5)
-            .map { it.key to it.value }
-
-        val yearRecords = records.filter { it.atMs in startMs until endMs }
-
-        return YearRecap(
-            year = year,
-            stats = stats,
-            daysDriven = daysDriven,
-            kmByMonth = kmByMonth,
-            busiestMonth = busiestMonth,
-            topDestinations = topDestinations,
-            records = yearRecords,
-            cities = emptyList()
-        )
     }
 
     private fun bestTankRecord(fills: List<FuelItem>): PersonalRecord? {

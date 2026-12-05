@@ -214,28 +214,3 @@ fun RouteVariantsCard(cmp: RouteComparison, onShowOnMap: (List<Long>, String) ->
     }
 }
 
-/** Entry to the animated year recap. */
-@Composable
-fun YearRecapBanner(year: Int, km: Double, onClick: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(CyberMagenta, RectangleShape)
-            .border(1.dp, CyberPink, RectangleShape)
-            .clickable(onClick = onClick)
-            .padding(14.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = CyberAcid, modifier = Modifier.size(28.dp))
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text("RETROSPECTIVA $year", style = displayStyle(24), color = CyberOnMagenta)
-            Text(
-                String.format(Locale("pt", "BR"), "%,.0f km no ano · animada e compartilhável", km),
-                style = monoStyle(11, FontWeight.Normal),
-                color = CyberOnMagenta.copy(alpha = 0.85f)
-            )
-        }
-        Icon(Icons.Default.ChevronRight, contentDescription = null, tint = CyberAcid)
-    }
-}

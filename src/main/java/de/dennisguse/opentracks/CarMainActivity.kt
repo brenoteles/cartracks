@@ -465,6 +465,7 @@ class CarMainActivity : ComponentActivity() {
     private fun deleteTrip(tripId: Long) {
         try {
             providerUtils.deleteTrack(this, Track.Id(tripId))
+            de.dennisguse.opentracks.obd.ObdStore.get(this).deleteTrack(tripId)
             loadTrips()
             Toast.makeText(this, "Viagem excluída com sucesso!", Toast.LENGTH_SHORT).show()
         } catch (e: Exception) {
@@ -619,7 +620,15 @@ class CarMainActivity : ComponentActivity() {
 
     private fun updateLiveRecordingStatus() {
         val conn = serviceConnection ?: return
-        val service = conn.trackRecordingService ?: return
+        val service = conn.trackRecordingService
+        if (service == null) {
+            // ended elsewhere (car screen, Bluetooth, auto-stop) while unbound: do not keep showing it
+            if (liveCockpitState.value.isRecording && !QuickControls.isRecording(this)) {
+                liveCockpitState.value = LiveCockpitData(isRecording = false)
+                loadTrips()
+            }
+            return
+        }
 
         val isRec = service.isRecording
         if (!isRec) {
@@ -775,9 +784,13 @@ class CarMainActivity : ComponentActivity() {
     }
 
     private fun stopTrip() {
-        val conn = serviceConnection ?: return
-        val service = conn.trackRecordingService ?: return
-        stopTrip(service)
+        val service = serviceConnection?.trackRecordingService
+        if (service != null) {
+            stopTrip(service)
+            return
+        }
+        // Not bound (the binding was lost or the service restarted): the button must still work.
+        TrackRecordingServiceConnection.execute(this) { s, _ -> stopTrip(s) }
     }
 
     private fun stopTrip(service: TrackRecordingService) {
@@ -787,43 +800,25 @@ class CarMainActivity : ComponentActivity() {
                 saveParkingInfo(lastLoc.first, lastLoc.second)
             }
             service.endCurrentTrack()
-            val autoFile = CarTracksBackupHelper.saveAutoBackup(this)
-            android.app.backup.BackupManager(this).dataChanged()
+            // nothing left to record: without this the started service stayed up after the trip
+            service.stopSelf()
+            // the backup serializes every trip (megabytes): on the UI thread it froze the app
+            val app = applicationContext
+            Thread {
+                runCatching { CarTracksBackupHelper.saveAutoBackup(app) }
+                    .onFailure { android.util.Log.w("CarMainActivity", "Auto backup failed", it) }
+                android.app.backup.BackupManager(app).dataChanged()
+            }.start()
             MaintenanceStore.notifyDue(this, getCurrentOdometer())
-            val msg = if (autoFile != null) {
-                "Viagem salva! Local de parada e backup automático registrados."
-            } else {
-                "Viagem concluída e gravada com sucesso!"
-            }
-            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
-            liveCockpitState.value = LiveCockpitData(isRecording = false)
-            loadTrips()
+            Toast.makeText(this, "Viagem salva! Local de parada registrado.", Toast.LENGTH_SHORT).show()
+        } else {
+            // The screen thought a trip was running but the service has none (it was killed mid-trip):
+            // clear the leftover state so the app stops showing a trip that cannot end.
+            de.dennisguse.opentracks.services.QuickControls.setRecording(this, false)
+            de.dennisguse.opentracks.services.TrackIdStorage.unset(this)
         }
-    }
-
-    /** Recap of [year] with the cities where trips started or ended (Geocoder; call off the main thread). */
-    private fun buildYearRecap(year: Int): de.dennisguse.opentracks.util.YearRecap {
-        val zone = java.time.ZoneId.systemDefault()
-        val trips = tripsState.value
-        val records = de.dennisguse.opentracks.util.DrivingInsights.records(trips, fuelState.value, expensesState.value, System.currentTimeMillis(), zone)
-        val recap = de.dennisguse.opentracks.util.DrivingInsights.yearRecap(trips, fuelState.value, expensesState.value, year, zone, records)
-        val yearTrips = trips.filter { java.time.Instant.ofEpochMilli(it.startTimeMs).atZone(zone).year == year }
-        // one lookup per ~5 km cell; the same city shows up from many trips
-        val cells = yearTrips.flatMap { listOfNotNull(it.startLat?.let { la -> la to it.startLon!! }, it.endLat?.let { la -> la to it.endLon!! }) }
-            .groupingBy { (la, lo) -> Math.round(la * 20) to Math.round(lo * 20) }.eachCount()
-            .entries.sortedByDescending { it.value }.take(40)
-        val cityCount = mutableMapOf<String, Int>()
-        for ((cell, n) in cells) {
-            val city = try {
-                @Suppress("DEPRECATION")
-                android.location.Geocoder(this, Locale("pt", "BR")).getFromLocation(cell.first / 20.0, cell.second / 20.0, 1)
-                    ?.firstOrNull()?.let { it.locality ?: it.subAdminArea }
-            } catch (e: Exception) {
-                null
-            } ?: continue
-            cityCount[city] = (cityCount[city] ?: 0) + n
-        }
-        return recap.copy(cities = cityCount.entries.sortedByDescending { it.value }.map { it.key })
+        liveCockpitState.value = LiveCockpitData(isRecording = false)
+        loadTrips()
     }
 
     /** Hands the widgets what they show: last trip, the week, tank and range. */
@@ -843,8 +838,8 @@ class CarMainActivity : ComponentActivity() {
         var isReportOpen by remember { mutableStateOf(false) }
         var isMaintenanceOpen by remember { mutableStateOf(false) }
         var isCockpitFullscreen by remember { mutableStateOf(false) }
+        var isObdOpen by remember { mutableStateOf(false) }
         var reportOnLastWeek by remember { mutableStateOf(false) }
-        var recapYear by remember { mutableStateOf<Int?>(null) }
         var selectedPeriod by remember { mutableStateOf(PeriodFilter.TODAS) }
 
         val trips by tripsState
@@ -870,15 +865,14 @@ class CarMainActivity : ComponentActivity() {
                 activeDetailTrip = null
                 isPeriodMapOpen = false
                 isMaintenanceOpen = false
+                isObdOpen = false
                 isCockpitFullscreen = false
-                recapYear = null
                 reportOnLastWeek = true
                 isReportOpen = true
                 widgetNavState.value = null
                 return@LaunchedEffect
             }
             selectedTab = tab
-            recapYear = null
             reportOnLastWeek = false
             if (tripId >= 0) {
                 // wait for the trip list to load before opening the trip
@@ -890,11 +884,15 @@ class CarMainActivity : ComponentActivity() {
             isPeriodMapOpen = false
             isReportOpen = false
             isMaintenanceOpen = false
+            isObdOpen = false
             isCockpitFullscreen = false
             widgetNavState.value = null
         }
         val expenses by expensesState
         val tripsLoaded by tripsLoadedState
+        LaunchedEffect(consumptionState.value) {
+            de.dennisguse.opentracks.obd.ObdManager.fuelFamily = consumptionState.value.currentFamily()
+        }
         LaunchedEffect(trips, fuelEntries, expenses, tankCapacity, consumptionState.value, tripsLoaded) {
             if (tripsLoaded) publishWidgetSnapshot(trips, fuelEntries, expenses)
         }
@@ -921,11 +919,11 @@ class CarMainActivity : ComponentActivity() {
             isMaintenanceOpen = false
         }
 
-        BackHandler(enabled = recapYear != null && activeDetailTrip == null) {
-            recapYear = null
+        BackHandler(enabled = isObdOpen) {
+            isObdOpen = false
         }
 
-        BackHandler(enabled = !isCockpitFullscreen && activeDetailTrip == null && !isPeriodMapOpen && !isReportOpen && !isMaintenanceOpen && recapYear == null && selectedTab != 0) {
+        BackHandler(enabled = !isCockpitFullscreen && activeDetailTrip == null && !isPeriodMapOpen && !isReportOpen && !isMaintenanceOpen && !isObdOpen && selectedTab != 0) {
             selectedTab = 0
         }
 
@@ -1002,34 +1000,17 @@ class CarMainActivity : ComponentActivity() {
             return
         }
 
+        if (isObdOpen) {
+            de.dennisguse.opentracks.ui.screens.ObdScreen(onBack = { isObdOpen = false })
+            return
+        }
+
         if (isMaintenanceOpen) {
             MaintenanceScreen(
                 items = maintenanceState.value,
                 odometerKm = getCurrentOdometer(),
                 onSave = { saveMaintenance(it) },
                 onBack = { isMaintenanceOpen = false }
-            )
-            return
-        }
-
-        if (recapYear != null) {
-            val year = recapYear!!
-            val recap by produceState<de.dennisguse.opentracks.util.YearRecap?>(null, year, trips) {
-                value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { buildYearRecap(year) }
-            }
-            val shown = recap
-            if (shown == null) {
-                Box(Modifier.fillMaxSize().background(CyberInk), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = CyberAcid)
-                }
-                return
-            }
-            val zone = java.time.ZoneId.systemDefault()
-            YearRecapScreen(
-                recap = shown,
-                availableYears = trips.map { java.time.Instant.ofEpochMilli(it.startTimeMs).atZone(zone).year }.distinct().sortedDescending(),
-                onYearSelected = { recapYear = it },
-                onBack = { recapYear = null }
             )
             return
         }
@@ -1146,8 +1127,7 @@ class CarMainActivity : ComponentActivity() {
                                     periodMapTrips = trips.filter { it.id in ids }
                                     periodMapTitle = title
                                     isPeriodMapOpen = true
-                                },
-                                onOpenRecap = { recapYear = it }
+                                }
                             )
                         }
                     )
@@ -1179,6 +1159,7 @@ class CarMainActivity : ComponentActivity() {
                         tankCapacityLiters = tankCapacity,
                         currentGps = currentGps,
                         currentVehicleOdometer = getCurrentOdometer(),
+                        fuelRatio = de.dennisguse.opentracks.util.FuelChoice.ratio(consumptionState.value),
                         defaultFuelType = primaryFuelTypeState.value,
                         litersToFill = (tankCapacity - getCurrentFuelLiters()).takeIf { it > 0 },
                         openAddForm = openFuelForm,
@@ -1213,6 +1194,7 @@ class CarMainActivity : ComponentActivity() {
                         kmSinceLastFull = kmSinceLastFullState.value,
                         isBatteryOptimized = isBatteryOptimizedState.value,
                         onRequestIgnoreBattery = { requestIgnoreBatteryOptimization() },
+                        onOpenObd = { isObdOpen = true },
                         onSaveLocation = { key, lat, lon, label ->
                             saveCustomLocation(key, lat, lon, label)
                         },

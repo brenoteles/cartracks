@@ -322,35 +322,4 @@ class DrivingInsightsTest {
         assertEquals("Você sai de casa entre 7h40 e 7h55 em 80% dos dias úteis", regularity!!.text)
     }
 
-    @Test
-    fun yearRecap_aggregatesMonthlyMileageBusiestMonthAndTopDestinations() {
-        val trips = listOf(
-            trip(1L, ts(2025, 12, 31, 20, 0), distanceKm = 500.0, commuteBadge = "🏠 Casa ➔ 🏢 Trabalho"),
-            trip(2L, ts(2026, 1, 10, 8, 0), distanceKm = 40.0, commuteBadge = "🏠 Casa ➔ 🏢 Trabalho"),
-            trip(3L, ts(2026, 1, 10, 18, 0), distanceKm = 60.0, commuteBadge = "Destino: ⭐ Academia"),
-            trip(4L, ts(2026, 7, 15, 7, 0), distanceKm = 300.0, commuteBadge = "🏠 Casa ➔ 🏢 Trabalho"),
-            trip(5L, ts(2026, 7, 20, 9, 0), distanceKm = 150.0, commuteBadge = "🏠 Casa ➔ 🏢 Trabalho"),
-            trip(6L, ts(2026, 11, 5, 8, 0), distanceKm = 200.0, commuteBadge = "Destino: ⭐ Academia")
-        )
-        val records = listOf(
-            PersonalRecord(RecordKind.LONGEST_TRIP, 300.0, "300 km", "🏢 Trabalho", ts(2026, 7, 15, 7, 0), 4L),
-            PersonalRecord(RecordKind.BEST_TANK_KML, 15.0, "15,0 km/L", "Posto", ts(2025, 6, 1, 10, 0), null)
-        )
-
-        val recap = DrivingInsights.yearRecap(trips, emptyList(), emptyList(), 2026, zone, records)
-
-        assertEquals(2026, recap.year)
-        assertEquals(5, recap.stats.trips)
-        assertEquals(750.0, recap.stats.km, 1e-6)
-        assertEquals(4, recap.daysDriven)
-        assertEquals(12, recap.kmByMonth.size)
-        assertEquals(100.0, recap.kmByMonth[0], 1e-6)
-        assertEquals(450.0, recap.kmByMonth[6], 1e-6)
-        assertEquals(200.0, recap.kmByMonth[10], 1e-6)
-        assertEquals(6, recap.busiestMonth)
-        assertEquals(listOf("🏢 Trabalho" to 3, "⭐ Academia" to 2), recap.topDestinations)
-        assertEquals(1, recap.records.size)
-        assertEquals(RecordKind.LONGEST_TRIP, recap.records.first().kind)
-        assertTrue(recap.cities.isEmpty())
-    }
 }

@@ -1,6 +1,6 @@
 # CarTracks — handoff para a próxima sessão
 
-Leia isto primeiro. Estado em 2026-11-07, após a v1.0.27 (resumo semanal, recordes, insights, retrospectiva, Ajustes novos; inclui a correção dos widgets da v1.0.26), publicada.
+Leia isto primeiro. Estado em 2026-12-05, após a v1.0.28 (Android Auto, viagem que não trava, etanol × gasolina, previsão de abastecimento, viagens ajustadas à bomba, GPS a 1 s; OBD2 em espera), publicada.
 
 ## 1. O que é
 
@@ -13,7 +13,7 @@ App Android (Kotlin/Java, Jetpack Compose, MapLibre 11.13) que grava viagens de 
 ## 2. Regras que não podem ser quebradas (dados instalados)
 
 - `applicationId` `de.dennisguse.cartracks` (+ `.debug` no build usado) e assinatura com `~/.android/debug.keystore` (SHA-256 começa `d4289667…bcc3d`). Conferir com `apksigner verify --print-certs` antes de instalar.
-- `versionCode` só sobe (está em **6777** na v1.0.27, em `build.gradle` → `defaultConfig`).
+- `versionCode` só sobe (está em **6779** na v1.0.28, em `build.gradle` → `defaultConfig`).
 - Não mudar esquema do banco (`CustomSQLiteOpenHelper`, versão 42), colunas de `data/tables/*`, nem chaves de SharedPreferences sem migração. Arquivos de prefs: `CarTracksPrefs`, `CarTracksParking`, `CarTracksLocations` (Casa/Trabalho/`favorites_json`) e o padrão `<pacote>_preferences`.
 - Os modelos `HeartRate`, `Cadence`, `Power`, `Temperature` mapeiam colunas que existem no banco: **não apagar** mesmo que os sensores saiam.
 
@@ -22,7 +22,7 @@ App Android (Kotlin/Java, Jetpack Compose, MapLibre 11.13) que grava viagens de 
 ```bash
 export JAVA_HOME="/c/Program Files/Android/Android Studio/jbr"
 ./gradlew assembleIrreproducibleDebug -PcarTracksVersion=v1.0.x     # APK em build/outputs/apk/irreproducible/debug/
-./gradlew testIrreproducibleDebugUnitTest                           # 41 testes JVM
+./gradlew testIrreproducibleDebugUnitTest                           # 66 testes JVM
 ./gradlew compileIrreproducibleDebugAndroidTestJavaWithJavac        # testes instrumentados só compilam (não há emulador)
 ADB=/c/Users/death/AppData/Local/Android/Sdk/platform-tools/adb.exe
 $ADB install -r <apk>                                               # mantém os dados
@@ -38,7 +38,7 @@ $ADB install -r <apk>                                               # mantém os
 
 ## 4. Estado do git
 
-- Tudo publicado até **v1.0.27** (tags e releases no GitHub com o APK; v1.0.27 é a "Latest", 22,5 MB). A v1.0.26 não tem tag própria: foi junto na v1.0.27.
+- Tudo publicado até **v1.0.28** (tag e release no GitHub com o APK, "Latest", 22,5 MB).
 - `Instrucoes Claude.txt` na raiz é do usuário: nunca commitar.
 
 ## 5. Mapa do código (`src/main/java/de/dennisguse/opentracks/`)
@@ -82,10 +82,41 @@ Ferramentas usadas na limpeza: grafo de classes com `jdeps -verbose:class`; `./g
 - **Início**: `ui/screens/InsightsSection.kt` + `ui/components/InsightCards.kt`. 👍/👎 e recordes anteriores em `util/InsightStore.kt` (prefs `CarTracksInsights`); selo por 7 dias.
 - **Resumo semanal**: `services/WeeklySummary.kt` (alarme inexato domingo 20h, receiver também em BOOT/MY_PACKAGE_REPLACED; pref `weekly_summary_enabled`). Toque/widget → `ACTION_OPEN_WEEK` → Relatório com `startOnLastWeek`.
 - **Lembrete ao desligar**: `util/CarOffReminder.kt` (prefs `car_off_reminder_enabled`/`car_off_reminder_items`), postado por `AutoTrackingReceiver` no ACL_DISCONNECTED do carro; `endTripAndPark(null)` não posta o aviso antigo. Não testado de ponta a ponta: o usuário ainda não escolheu o Bluetooth do carro.
-- **Retrospectiva**: `ui/screens/YearRecapScreen.kt` (Gemini 4 Argon), cidades via Geocoder em `CarMainActivity.buildYearRecap`. O cartão de entrada só aparece em dezembro (ano corrente) e janeiro (ano anterior): `recapYear()` em `InsightsSection.kt`.
+- **Retrospectiva**: removida em 05/12 a pedido do usuário ("tá bem ruim").
 - **Ajustes**: `SettingsScreen.kt` redesenhado pelo Gemini 3.8 Flash; mesmas chaves de prefs.
 - Widget `MonthCostWidget` agora mostra os últimos 7 dias (nome da classe mantido).
 - Depois da ultrareview: `loadTrips` roda em IO, então `tripsLoadedState` segura o `notifyDue` de manutenção e a publicação dos widgets até a primeira carga; o widget semanal se refaz a cada 3 h (`updatePeriodMillis`) e após atualizar o app; todo auto-stop (`endTripAndPark`) atualiza os widgets; selo de recorde só quando o recorde vem de dado mais novo (`atMs` maior); o primeiro mês (parcial) não conta para "mês mais barato"; insights ocultos voltam por um botão em Ajustes → Notificações.
+
+## 6d. v1.0.28: OBD2 com ELM327 (em espera)
+
+- Carro: Toyota Etios HB X 1.3 2014 (1NR-FE flex, 1,33 L, provavelmente CAN 11 bits 500k). Adaptador: ELM327 "placa dupla" de tipo ainda desconhecido (em 11/11 não estava pareado no S24); o app suporta Bluetooth clássico (SPP), BLE, Wi-Fi e um simulador.
+- Pacote `obd/`: `ObdProtocol.kt` (PIDs, parser das respostas, DTCs, `FuelFlow`, `ObdTripSummary`; puro e testado), `ObdTransport.kt` (SPP com 3 tentativas de socket, BLE GATT procurando par notify/write, Wi-Fi preso à rede Wi-Fi), `Elm327.kt` (init ATZ/ATE0/ATS0/ATH0/ATSP0, PIDs suportados, modos 03/07/0A/04, `SimulatedTransport`), `ObdManager.kt` (singleton com StateFlow, laço de leitura, reconexão, amostra de 1 s), `ObdStore.kt` (banco próprio `cartracks_obd.db` com `samples` por track_id, prefs `CarTracksObd`), `BleScanner.kt`, `DtcCatalog.kt` (Gemini 4 Argon).
+- Ligação com a gravação: `TrackRecordingService.updateRecordingStatus` chama `ObdManager.onRecordingStatus(trackId)`. "Conectar ao gravar viagem" é opcional (desligado por padrão; o usuário não escolheu conexão automática).
+- Consumo: MAF se existir, senão MAP+IAT+RPM (speed-density, VE 0,85, 1,33 L); ar/combustível pelo combustível do último abastecimento (gasolina C = E30, etanol hidratado 8,4); zero no corte de combustível (PID 03 = 4). Não calibrado contra a bomba ainda.
+- Telas: `ui/screens/ObdScreen.kt` (Ajustes → Carro e automação → OBD2), linha de RPM/temperatura/consumo no Cockpit, seção "Motor" no detalhe da viagem. Apagar viagem apaga as amostras. As amostras **não** entram no backup JSON.
+
+Em 05/12 o usuário disse que o ELM327 "não deu muito certo" e pôs o OBD em espera (código fica, sem teste real).
+
+## 6e. v1.0.28: Android Auto (05/12)
+
+- Multimídia Android nova no carro, com Android Auto; o Bluetooth dela ("Car BT", B6:8E:46:00:00:63) já é o "Bluetooth do carro" nos Ajustes.
+- `car/CarTracksCarAppService.kt`: Car App Library 1.7.0, categoria IOT, `minCarApiLevel` 1, `HostValidator` livre no build debuggable. Tela com PaneTemplate: viagem ao vivo (km, tempo, velocidade atual/média, litros e R$ estimados ou medidos pelo OBD) e Iniciar/Encerrar (encerrar pede confirmação e usa `endTripAndPark(null)`). Atualiza a cada 2 s.
+- Início automático: `util/AutoStart.kt`. Ao abrir no Android Auto (pref `aa_auto_start`, padrão ligado) e ao conectar o Bluetooth do carro (pref `bt_auto_start_direct`, só com `ACCESS_BACKGROUND_LOCATION`, agora declarada). Usa `TrackRecordingServiceConnection.executeStarted` (startService simples) para que uma recusa do Android não derrube o app: `TrackRecordingService.startSensors` agora devolve false se `startForeground` for recusado e `startNewTrack` apaga a viagem vazia.
+- Ajustes → Carro e automação: linhas "Android Auto" (chave) e "Início automático" (pede "Permitir o tempo todo").
+- Não testado no carro. App sideloaded: no Android Auto do celular é preciso ativar o modo desenvolvedor e "Fontes desconhecidas" para ele aparecer.
+
+## 6f. v1.0.28: correções de 05/12
+
+- Viagem "presa": ao encerrar, o último aviso de GPS republicava a notificação "Gravando" (não dispensável) e o serviço ficava de pé. `newGpsStatus` só mexe na notificação gravando; `stopTrip` chama `stopSelf`; o backup automático (JSON de ~5,6 MB com todos os pontos) saiu da thread da tela no app e em `endTripAndPark`; `stopTrip` funciona mesmo sem o serviço ligado e limpa estado órfão. Testado no S24.
+- Mapa do detalhe da viagem: o MapView pede `requestDisallowInterceptTouchEvent` ao ser tocado, então arrasta dentro da coluna com rolagem.
+- Custos: km rodados, km/L e R$/km por abastecimento (`FuelEfficiencyCalculator.perFill`, testado) e cartões "Km/abastec." e "Último tanque".
+
+## 6g. v1.0.28: planejamento de combustível (05/12)
+
+- GPS: `min_sampling_interval_default` 2 → 1 s e `recording_distance_interval_default` 20 → 10 m (as prefs do aparelho não tinham valor próprio). Antes: pontos a cada 2–4 s em movimento, lacunas só parado.
+- `util/FuelPlanning.kt` (testado em `FuelPlanningTest`): `FuelChoice` (etanol × gasolina pela razão medida na bomba quando há ciclos dos dois; senão 0,70 — não usa os km/L manuais, que o usuário deixou em 10/9), `RefuelForecast` (reserva 15 %, km/dia dos últimos 28 dias), `PumpReconciliation` (viagens entre dois tanques cheios escaladas para o km/L da bomba e custo do que foi pago; `TripItem.fuelFromPump`). Aplicado no fim de `TripLoader.loadTrips`, então relatório, insights e widgets usam os valores ajustados.
+- Telas: linha "Abastecer por volta de…" no cartão do tanque (Início); cartão "Etanol ou gasolina?" em Custos e dica de preço de equilíbrio no formulário de abastecimento; "Consumo · bomba" + chip "Ajustado à bomba" no detalhe da viagem.
+- O usuário tem `consumption_use_pump=false` e gasolina manual 10 km/L: Início mostra 10 km/L e a previsão usa isso; as viagens de ciclos fechados aparecem com o km/L da bomba (~14).
 
 ## 7. Ideias pendentes (já discutidas com o usuário)
 

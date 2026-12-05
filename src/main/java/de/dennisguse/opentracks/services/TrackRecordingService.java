@@ -17,6 +17,7 @@
 package de.dennisguse.opentracks.services;
 
 import android.app.Service;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
@@ -195,7 +196,14 @@ public class TrackRecordingService extends Service implements TrackPointCreator.
 
         // Set recording status
         Track.Id trackId = trackRecordingManager.startNewTrack();
-        startRecording(trackId);
+        if (!startRecording(trackId)) {
+            // Android refused the location foreground service (started from the background without
+            // "allow all the time"): drop the empty track instead of crashing.
+            endCurrentTrack();
+            new ContentProviderUtils(this).deleteTrack(this, trackId);
+            stopSelf();
+            return null;
+        }
         return trackId;
     }
 
@@ -206,10 +214,14 @@ public class TrackRecordingService extends Service implements TrackPointCreator.
         }
         Log.i(TAG, "resumeTrack");
 
-        startRecording(trackId);
+        if (!startRecording(trackId)) {
+            endCurrentTrack();
+            stopSelf();
+        }
     }
 
-    private void startRecording(Track.Id trackId) {
+    /** False when the foreground service was refused; the caller undoes the recording. */
+    private boolean startRecording(Track.Id trackId) {
         lastFixAt = 0;
         parkedDetector.reset();
         autoStopping = false;
@@ -219,13 +231,16 @@ public class TrackRecordingService extends Service implements TrackPointCreator.
         updateRecordingStatus(RecordingStatus.record(trackId));
         TrackIdStorage.set(this, trackId);
 
-        startSensors();
+        if (!startSensors()) {
+            return false;
+        }
 
         notificationManager.onRecordingStarted(this, recordingStatus.trackId());
 
         // Update instance variables
         updateRecordingData.run();
         handler.postDelayed(updateRecordingData, RECORDING_DATA_UPDATE_INTERVAL.toMillis());
+        return true;
     }
 
     public void tryStartSensors() {
@@ -236,15 +251,23 @@ public class TrackRecordingService extends Service implements TrackPointCreator.
         startSensors();
     }
 
-    private synchronized void startSensors() {
+    private synchronized boolean startSensors() {
         if (trackPointCreator.isStarted()) {
             Log.i(TAG, "sensors already started; skipping");
-            return;
+            return true;
         }
         Log.i(TAG, "startSensors");
         trackPointCreator.start(this, handler);
 
-        ServiceCompat.startForeground(this, TrackRecordingServiceNotificationManager.NOTIFICATION_ID, notificationManager.onSensorsStarted(this), ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
+        try {
+            ServiceCompat.startForeground(this, TrackRecordingServiceNotificationManager.NOTIFICATION_ID, notificationManager.onSensorsStarted(this), ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
+            return true;
+        } catch (RuntimeException e) {
+            // ForegroundServiceStartNotAllowedException / SecurityException: no while-in-use location now
+            Log.w(TAG, "Location foreground service refused", e);
+            trackPointCreator.stop();
+            return false;
+        }
     }
 
     public void endCurrentTrack() {
@@ -355,17 +378,22 @@ public class TrackRecordingService extends Service implements TrackPointCreator.
                     .apply();
         }
         endCurrentTrack();
-        try {
-            de.dennisguse.opentracks.io.CarTracksBackupHelper.INSTANCE.saveAutoBackup(this);
-        } catch (Exception e) {
-            Log.w(TAG, "Auto backup after auto-stop failed", e);
-        }
-        new android.app.backup.BackupManager(this).dataChanged();
         if (reason != null) {
             de.dennisguse.opentracks.util.CarNotifications.autoStopped(this, reason);
         }
-        // the app may be closed: rebuild what the home-screen widgets show
-        CarWidgets.INSTANCE.refreshFromDatabase(this);
+        // The backup serializes every trip (megabytes) and the widgets read the whole database:
+        // off the main thread, which the open app shares with this service.
+        Context app = getApplicationContext();
+        new Thread(() -> {
+            try {
+                de.dennisguse.opentracks.io.CarTracksBackupHelper.INSTANCE.saveAutoBackup(app);
+            } catch (Exception e) {
+                Log.w(TAG, "Auto backup after auto-stop failed", e);
+            }
+            new android.app.backup.BackupManager(app).dataChanged();
+            // the app may be closed: rebuild what the home-screen widgets show
+            CarWidgets.INSTANCE.refreshFromDatabase(app);
+        }).start();
         stopSelf();
     }
 
@@ -382,7 +410,11 @@ public class TrackRecordingService extends Service implements TrackPointCreator.
             Log.e(TAG, e.getMessage() + " " + writer);
             return;
         }
-        notificationManager.updateGPSStatus(getString(gpsStatusValue.message));
+        // The GPS reports "off" right after a trip ends; updating the notification then re-posted
+        // the ongoing "recording" notification for a trip that was already over.
+        if (isRecording()) {
+            notificationManager.updateGPSStatus(getString(gpsStatusValue.message));
+        }
         gpsStatusObservable.postValue(gpsStatusValue);
     }
 
@@ -435,6 +467,8 @@ public class TrackRecordingService extends Service implements TrackPointCreator.
         Log.i(TAG, "new status " + recordingStatus + " -> " + status);
         recordingStatus = status;
         recordingStatusObservable.postValue(recordingStatus);
+        de.dennisguse.opentracks.obd.ObdManager.onRecordingStatus(this,
+                status.isRecording() && status.trackId() != null ? status.trackId().id() : null);
     }
 
     @Deprecated //TODO Should be @VisibleForTesting

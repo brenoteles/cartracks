@@ -374,6 +374,14 @@ fun CarMapView(
     val mapView = remember {
         MapView(context).apply {
             onCreate(null)
+            // Inside a scrolling screen (trip detail) the column took every drag and the map only
+            // moved full screen: a touch that starts on the map keeps its gestures for the map.
+            setOnTouchListener { v, event ->
+                if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
+                    v.parent?.requestDisallowInterceptTouchEvent(true)
+                }
+                false
+            }
         }
     }
 

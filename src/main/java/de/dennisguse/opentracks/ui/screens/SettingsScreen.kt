@@ -63,6 +63,7 @@ fun SettingsScreen(
     kmSinceLastFull: Double = 0.0,
     isBatteryOptimized: Boolean = false,
     onRequestIgnoreBattery: () -> Unit = {},
+    onOpenObd: () -> Unit = {},
     onSaveLocation: (key: String, lat: Double, lon: Double, label: String) -> Unit,
     favorites: List<FavoritePlace> = emptyList(),
     onSaveFavorite: (FavoritePlace) -> Unit = {},
@@ -672,6 +673,101 @@ fun SettingsScreen(
                                     else permissionLauncher.launch(android.Manifest.permission.BLUETOOTH_CONNECT)
                                 }
                             )
+                        }
+                    }
+                )
+
+                HorizontalDivider(color = CyberLineSubtle)
+
+                // Adaptador OBD2
+                val obd by de.dennisguse.opentracks.obd.ObdManager.state.collectAsState()
+                val obdConfig = remember(obd.status) { de.dennisguse.opentracks.obd.ObdStore.config(context) }
+                SettingsRow(
+                    title = "OBD2 · ELM327",
+                    secondary = when {
+                        obd.isConnected -> "Conectado · ${obd.adapter ?: "adaptador"} · ${obd.protocol ?: ""}"
+                        obd.isBusy -> "Conectando…"
+                        obdConfig.isReady -> "${obdConfig.name ?: obdConfig.type.label} · Motor ao vivo e códigos de falha"
+                        else -> "Motor ao vivo, consumo medido e códigos de falha"
+                    },
+                    icon = Icons.Default.Memory,
+                    iconTint = if (obd.isConnected) CyberGreen else CyberCyan,
+                    onClick = onOpenObd,
+                    trailing = {
+                        CyberChip(
+                            text = if (obd.isConnected) "Ao vivo" else "Abrir",
+                            color = if (obd.isConnected) CyberGreen else CyberAcid
+                        )
+                    }
+                )
+
+                HorizontalDivider(color = CyberLineSubtle)
+
+                // Android Auto
+                var aaAutoStart by remember { mutableStateOf(de.dennisguse.opentracks.util.AutoStart.onAndroidAuto(context)) }
+                SettingsRow(
+                    title = "Android Auto",
+                    secondary = if (aaAutoStart) "Na tela do carro · Inicia a viagem ao abrir o CarTracks"
+                        else "Na tela do carro · Botão de iniciar e encerrar",
+                    icon = Icons.Default.DirectionsCar,
+                    iconTint = CyberCyan,
+                    trailing = {
+                        Switch(
+                            checked = aaAutoStart,
+                            onCheckedChange = {
+                                aaAutoStart = it
+                                de.dennisguse.opentracks.util.AutoStart.setOnAndroidAuto(context, it)
+                            },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = CyberAcid,
+                                checkedTrackColor = CyberAcid.copy(alpha = 0.3f)
+                            )
+                        )
+                    }
+                )
+
+                HorizontalDivider(color = CyberLineSubtle)
+
+                // Início automático: needs location "all the time" to start with the phone screen off
+                var hasBgLocation by remember { mutableStateOf(de.dennisguse.opentracks.util.AutoStart.hasBackgroundLocation(context)) }
+                var btAutoStart by remember { mutableStateOf(de.dennisguse.opentracks.util.AutoStart.onBluetooth(context)) }
+                val bgLocationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+                    hasBgLocation = de.dennisguse.opentracks.util.AutoStart.hasBackgroundLocation(context)
+                    if (!hasBgLocation) {
+                        Toast.makeText(context, "Escolha \"Permitir o tempo todo\" na localização do CarTracks.", Toast.LENGTH_LONG).show()
+                    }
+                }
+                SettingsRow(
+                    title = "Início automático",
+                    secondary = when {
+                        !hasBgLocation -> "Toque e escolha localização \"Permitir o tempo todo\" para iniciar sem abrir o celular"
+                        btAutoStart -> "Inicia ao conectar o Bluetooth do carro e ao abrir no Android Auto"
+                        else -> "Só pelo Android Auto · Bluetooth oferece uma notificação"
+                    },
+                    icon = Icons.Default.PlayCircle,
+                    iconTint = if (hasBgLocation) CyberGreen else CyberOrange,
+                    onClick = if (hasBgLocation) null else ({
+                        if (!de.dennisguse.opentracks.util.AutoStart.hasLocation(context)) {
+                            Toast.makeText(context, "Inicie uma viagem pelo app uma vez para liberar a localização.", Toast.LENGTH_LONG).show()
+                        } else if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                            bgLocationLauncher.launch(android.Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+                        }
+                    }),
+                    trailing = {
+                        if (hasBgLocation) {
+                            Switch(
+                                checked = btAutoStart,
+                                onCheckedChange = {
+                                    btAutoStart = it
+                                    de.dennisguse.opentracks.util.AutoStart.setOnBluetooth(context, it)
+                                },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = CyberAcid,
+                                    checkedTrackColor = CyberAcid.copy(alpha = 0.3f)
+                                )
+                            )
+                        } else {
+                            CyberChip(text = "Permitir", color = CyberOrange)
                         }
                     }
                 )

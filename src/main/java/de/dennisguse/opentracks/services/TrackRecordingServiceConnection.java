@@ -174,4 +174,21 @@ public class TrackRecordingServiceConnection {
 
         ContextCompat.startForegroundService(context, new Intent(context, TrackRecordingService.class));
     }
+
+    /**
+     * Like {@link #executeForeground} but with a plain start: the service then calls startForeground
+     * itself and, if Android refuses it, can drop the trip without the "did not call startForeground"
+     * crash. For callers that are not a visible activity (the Android Auto screen).
+     *
+     * @throws IllegalStateException if the app may not start services right now
+     */
+    public static void executeStarted(Context context, Callback callback) {
+        context.startService(new Intent(context, TrackRecordingService.class));
+        Callback withUnbind = (service, connection) -> {
+            callback.onConnected(service, connection);
+            connection.unbind(context);
+        };
+        new TrackRecordingServiceConnection(withUnbind)
+                .bind(context);
+    }
 }

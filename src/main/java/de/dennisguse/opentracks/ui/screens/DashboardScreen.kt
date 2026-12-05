@@ -10,6 +10,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -52,7 +53,7 @@ fun DashboardScreen(
     onTripClicked: (TripItem) -> Unit,
     onViewAllTripsClicked: () -> Unit,
     maintenanceCard: (@Composable () -> Unit)? = null,
-    /** Week insights, records, regularity, route variants and the year recap entry. */
+    /** Week insights, records, regularity, and route variants. */
     insightsSection: (@Composable () -> Unit)? = null
 ) {
     val totalKm = trips.sumOf { it.distanceKm }
@@ -122,7 +123,11 @@ fun DashboardScreen(
 
         // Vehicle hero (acid field)
         item {
+            val refuelText = remember(trips, currentFuelLiters, estimatedKmL, tankCapacityLiters) {
+                refuelForecastText(trips, currentFuelLiters, estimatedKmL, tankCapacityLiters)
+            }
             HeroVehicleStatusCard(
+                refuelText = refuelText,
                 vehicleName = vehicleName,
                 vehiclePlate = vehiclePlate,
                 tankCapacityLiters = tankCapacityLiters,
@@ -274,7 +279,8 @@ fun HeroVehicleStatusCard(
     estimatedKmL: Double = 12.0,
     odometerKm: Double,
     onEditOdometer: (() -> Unit)? = null,
-    onConfigureVehicle: (() -> Unit)? = null
+    onConfigureVehicle: (() -> Unit)? = null,
+    refuelText: Pair<String, Boolean>? = null
 ) {
     val tankPercent = if (tankCapacityLiters > 0) (currentFuelLiters / tankCapacityLiters).coerceIn(0.0, 1.0) else 0.0
     val estimatedRangeKm = (currentFuelLiters * estimatedKmL).toInt()
@@ -398,7 +404,39 @@ fun HeroVehicleStatusCard(
             HeroStat("Autonomia", "~$estimatedRangeKm km", CyberCyan)
             HeroStat("Média", String.format(Locale.getDefault(), "%.1f km/L", estimatedKmL), CyberPink)
         }
+        refuelText?.let { (text, urgent) ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(if (urgent) CyberRed else CyberOnAcid)
+                    .padding(start = 16.dp, end = 16.dp, bottom = 12.dp, top = if (urgent) 10.dp else 0.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Default.Event, contentDescription = null, tint = if (urgent) CyberText else CyberAcid, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(text, style = monoStyle(12, FontWeight.SemiBold), color = if (urgent) CyberText else CyberTextSecondary)
+            }
+        }
     }
+}
+
+/** "Abastecer por volta de qui. 11/12 · em 6 dias" and whether it is urgent; null without recent driving. */
+private fun refuelForecastText(trips: List<TripItem>, liters: Double, kmL: Double, tankLiters: Double): Pair<String, Boolean>? {
+    if (tankLiters <= 0 || kmL <= 0) return null
+    val zone = java.time.ZoneId.systemDefault()
+    val now = System.currentTimeMillis()
+    val f = de.dennisguse.opentracks.util.RefuelForecast.forecast(trips, now, zone, liters, kmL, tankLiters)
+    if (f.refuelNow) return "Na reserva · abasteça hoje" to true
+    val date = f.dateMs ?: return null
+    val days = de.dennisguse.opentracks.util.RefuelForecast.daysUntil(date, now, zone)
+    val ptBr = Locale("pt", "BR")
+    val label = java.time.Instant.ofEpochMilli(date).atZone(zone).format(java.time.format.DateTimeFormatter.ofPattern("EEE dd/MM", ptBr))
+    val whenText = when (days) {
+        0L -> "hoje"
+        1L -> "amanhã"
+        else -> "em $days dias"
+    }
+    return String.format(ptBr, "Abastecer por volta de %s · %s · %.0f km/dia", label, whenText, f.kmPerDay) to (days <= 1)
 }
 
 @Composable

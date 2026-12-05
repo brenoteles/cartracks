@@ -20,7 +20,9 @@ data class TripItem(
     val startLat: Double? = null,
     val startLon: Double? = null,
     val endLat: Double? = null,
-    val endLon: Double? = null
+    val endLon: Double? = null,
+    /** Fuel and cost adjusted to what the pump measured between two full tanks. */
+    val fuelFromPump: Boolean = false
 )
 
 data class TripPoint(

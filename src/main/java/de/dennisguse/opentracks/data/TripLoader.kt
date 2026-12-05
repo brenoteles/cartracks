@@ -144,7 +144,7 @@ object TripLoader {
         } catch (e: Exception) {
             e.printStackTrace()
         }
-        return list
+        return de.dennisguse.opentracks.util.PumpReconciliation.apply(list, model.fills)
     }
 
     /**

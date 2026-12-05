@@ -34,7 +34,7 @@ class FuelConsumptionModel(
     val manualKmL: Map<FuelFamily, Double>,
     val usePumpMeasurement: Boolean,
     val pump: Map<FuelFamily, PumpMeasurement>,
-    private val fills: List<FuelItem>,
+    val fills: List<FuelItem>,
     private val primaryFuelType: String
 ) {
 

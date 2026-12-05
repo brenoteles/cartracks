@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import de.dennisguse.opentracks.obd.ObdManager
 import de.dennisguse.opentracks.ui.components.CarMapView
 import de.dennisguse.opentracks.ui.components.SpeedGauge
 import de.dennisguse.opentracks.ui.model.LiveCockpitData
@@ -38,7 +39,11 @@ fun LiveCockpitScreen(
         String.format(Locale.getDefault(), "%02d:%02d", minutes, seconds)
     }
 
-    val currentKmL = if (liveData.fuelLiters > 0) liveData.distanceKm / liveData.fuelLiters else 0.0
+    val obd by ObdManager.state.collectAsState()
+    val obdLive = obd.live.takeIf { obd.isConnected }
+    // measured by the engine once there is enough of the trip logged; GPS estimate before that
+    val obdKmL = if (obd.loggingTrackId != null && obd.tripKm > 0.3 && obd.tripFuelLiters > 0.01) obd.tripKm / obd.tripFuelLiters else null
+    val currentKmL = obdKmL ?: if (liveData.fuelLiters > 0) liveData.distanceKm / liveData.fuelLiters else 0.0
 
     val speedColor = when {
         liveData.currentSpeedKmh > 120 -> CyberRed
@@ -117,6 +122,10 @@ fun LiveCockpitScreen(
                 text = if (curLoc != null) "GNSS LOCK" else "BUSCANDO SATÉLITES",
                 color = if (curLoc != null) CyberCyan else CyberOrange
             )
+            if (obd.isConnected || obd.isBusy) {
+                Spacer(Modifier.width(8.dp))
+                CyberChip(text = "OBD", color = if (obd.isConnected) CyberGreen else CyberOrange, filled = obd.isConnected)
+            }
             Spacer(Modifier.weight(1f))
             Box(
                 modifier = Modifier
@@ -156,7 +165,23 @@ fun LiveCockpitScreen(
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     MetricCard("Vel. máx", "${liveData.maxSpeedKmh.toInt()} km/h", Icons.Default.TrendingUp, CyberRed, Modifier.weight(1f))
-                    MetricCard("Consumo est.", String.format(Locale.getDefault(), "%.1f km/L", currentKmL), Icons.Default.LocalGasStation, CyberGreen, Modifier.weight(1f))
+                    MetricCard(if (obdKmL != null) "Consumo OBD" else "Consumo est.", String.format(Locale.getDefault(), "%.1f km/L", currentKmL), Icons.Default.LocalGasStation, CyberGreen, Modifier.weight(1f))
+                }
+                if (obdLive != null) {
+                    val coolant = obdLive.coolantC
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        MetricCard("Rotação", obdLive.rpm?.let { "%.0f".format(it) } ?: "—", Icons.Default.Speed, CyberAcid, Modifier.weight(1f))
+                        MetricCard(
+                            "Motor", coolant?.let { "%.0f °C".format(it) } ?: "—", Icons.Default.Thermostat,
+                            when { coolant == null -> CyberCyan; coolant >= 105 -> CyberRed; coolant < 70 -> CyberInfo; else -> CyberGreen },
+                            Modifier.weight(1f)
+                        )
+                        MetricCard(
+                            "Agora", obdLive.kmPerLiter?.let { String.format(Locale.getDefault(), "%.1f km/L", it) }
+                                ?: obdLive.fuelLph?.let { String.format(Locale.getDefault(), "%.1f L/h", it) } ?: "—",
+                            Icons.Default.LocalGasStation, CyberGreen, Modifier.weight(1f)
+                        )
+                    }
                 }
             }
         }

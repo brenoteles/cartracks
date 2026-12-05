@@ -73,7 +73,9 @@ fun FuelEntrySheet(
     currentGps: Pair<Double, Double>?,
     onSave: (station: String, liters: Double, price: Double, total: Double, odo: Double, notes: String,
              isFullTank: Boolean, fuelType: String, lat: Double?, lon: Double?) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    /** The car's ethanol/gasoline km/L, for the "which one pays off" hint; null hides it. */
+    fuelRatio: de.dennisguse.opentracks.util.FuelChoice.Ratio? = null
 ) {
     val context = LocalContext.current
     var fuelType by remember { mutableStateOf(defaultFuelType.takeIf { it in FUEL_TYPES } ?: FUEL_TYPES[0]) }
@@ -209,6 +211,9 @@ fun FuelEntrySheet(
                         ) + listOf(20, 30, 40).map { "$it L" to { type(Field.LITERS, "$it,00") } }
                     )
                     SummaryBand(total, price, liters)
+                    if (fuelRatio != null && price != null && price > 0) {
+                        FuelChoiceHint(fuelType, price, fuelRatio, history)
+                    }
                 }
 
                 // Tank state
@@ -388,6 +393,41 @@ private fun SummaryBand(total: Double?, price: Double?, liters: Double?) {
             Text("R$ ${FuelAmounts.format(Field.TOTAL, total!!)}", style = displayStyle(32), color = CyberOnAcid)
         } else {
             Text("Ex.: total R$ 150 e preço R$ 5,89 → 25,47 L", style = monoStyle(12, FontWeight.Normal), color = CyberTextSecondary)
+        }
+    }
+}
+
+/** Break-even price of the other fuel, with this car's own km/L ratio (not the generic 70 %). */
+@Composable
+private fun FuelChoiceHint(fuelType: String, price: Double, ratio: de.dennisguse.opentracks.util.FuelChoice.Ratio, history: List<FuelItem>) {
+    val choice = de.dennisguse.opentracks.util.FuelChoice
+    val family = de.dennisguse.opentracks.util.FuelFamily.of(fuelType)
+    val pct = (ratio.ratio * 100).toInt()
+    val source = if (ratio.isMeasured) "medido no seu carro" else "valor típico; vira o seu depois de tanques cheios de etanol"
+    val text = when (family) {
+        de.dennisguse.opentracks.util.FuelFamily.GASOLINA -> {
+            val other = choice.lastPrice(history, de.dennisguse.opentracks.util.FuelFamily.ETANOL)
+            val verdict = other?.let { choice.compare(price, it, ratio) }
+            "Etanol só compensa abaixo de R$ ${FuelAmounts.format(Field.PRICE, choice.ethanolBreakEven(price, ratio))}/L" +
+                (verdict?.let { v -> if (v.cheaper == family) "" else " · pelo último preço (R$ ${FuelAmounts.format(Field.PRICE, other)}) o etanol sairia mais barato" } ?: "")
+        }
+        de.dennisguse.opentracks.util.FuelFamily.ETANOL -> {
+            val other = choice.lastPrice(history, de.dennisguse.opentracks.util.FuelFamily.GASOLINA)
+            val verdict = other?.let { choice.compare(it, price, ratio) }
+            "Gasolina compensa se custar até R$ ${FuelAmounts.format(Field.PRICE, choice.gasolineBreakEven(price, ratio))}/L" +
+                (verdict?.let { v -> if (v.cheaper == family) "" else " · pelo último preço (R$ ${FuelAmounts.format(Field.PRICE, other)}) a gasolina sairia mais barata" } ?: "")
+        }
+        else -> return
+    }
+    Row(
+        Modifier.fillMaxWidth().background(CyberPanelRaised).border(1.dp, CyberLineSubtle).padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text("⚖️", fontSize = 16.sp)
+        Spacer(Modifier.width(8.dp))
+        Column {
+            Text(text, color = CyberText, fontSize = 12.sp)
+            Text("Etanol rende $pct% da gasolina ($source)", color = CyberTextTertiary, fontSize = 11.sp)
         }
     }
 }

@@ -55,7 +55,7 @@ android {
         // the MapLibre native libs added ~35 MB. Add "x86_64" here to run on an emulator.
         ndk { abiFilters 'arm64-v8a' }
         applicationId 'de.dennisguse.cartracks'
-        versionCode 6777
+        versionCode 6779
         versionName getVersionName()
 
         buildConfigField "String", "VERSION_NAME_FULL", "\"${getVersionName()}\""
@@ -177,6 +177,8 @@ dependencies {
     implementation 'org.maplibre.gl:android-sdk:11.13.5'
     // 16 KB page-size aligned native lib (Android 15+ devices warn about older builds)
     implementation 'androidx.graphics:graphics-path:1.1.0'
+    // Android Auto screen (templates projected from the phone)
+    implementation 'androidx.car.app:app:1.7.0'
 
     androidTestImplementation 'androidx.test:core:1.7.0'
     testImplementation 'junit:junit:4.13.2'
